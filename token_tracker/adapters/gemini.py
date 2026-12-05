@@ -6,10 +6,10 @@ class GeminiAdapter(BaseAdapter):
     tool_name = "gemini"
 
     def parse(self, data: dict) -> TaskRecord:
-        meta = data.get("usageMetadata", data.get("usage", {}))
+        meta = self._section(data, "usageMetadata", "usage", default={})
         prompt = self._first(meta, "promptTokenCount", "prompt_tokens")
         completion = self._first(meta, "candidatesTokenCount", "completion_tokens")
-        total = meta.get("totalTokenCount", meta.get("total_tokens", 0)) or prompt + completion
+        total = self._first(meta, "totalTokenCount", "total_tokens") or prompt + completion
 
         # Fallback: estimate from raw text when no usage metadata present
         if total == 0:

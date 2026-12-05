@@ -27,12 +27,13 @@ TokenCount/
 │   ├── codex_response.json
 │   ├── gemini_response.json
 │   └── gemini_no_usage.json     # Gemini without usageMetadata (triggers estimation)
-└── tests/                       # 40 unit tests — pytest
-    ├── test_adapters.py         # 15 tests: parse logic, fallback, unique IDs
-    ├── test_storage.py          #  9 tests: CRUD, filtering, stats accumulation
-    ├── test_aggregator.py       #  5 tests: tool totals, daily grouping
-    ├── test_registry.py         #  4 tests: lookup, unknown tool, custom adapter
-    └── test_reporter.py         #  8 tests: output format, CSV/JSON, empty DB
+└── tests/                       # pytest
+    ├── test_adapters.py         # parse logic, fallback, unique IDs
+    ├── test_storage.py          # CRUD, filtering, stats accumulation
+    ├── test_aggregator.py       # tool totals, daily grouping
+    ├── test_registry.py         # lookup, unknown tool, custom adapter
+    ├── test_reporter.py         # output format, CSV/JSON, empty DB
+    └── test_security.py         # hostile input, migration, import, concurrency
 ```
 
 ## Requirements
@@ -53,6 +54,9 @@ python tracker.py summary
 # Detailed report for one tool
 python tracker.py report --tool claude
 
+# Bulk import (JSON Lines, one object per line; use --file - for stdin)
+python tracker.py import --tool claude --file usage.jsonl
+
 # Add a record manually
 python tracker.py add --tool claude --data '{"usage":{"input_tokens":1200,"output_tokens":400}}'
 python tracker.py add --tool codex  --data '{"usage":{"prompt_tokens":800,"completion_tokens":300}}'
@@ -71,8 +75,9 @@ python -m pytest tests/ -v
 | Command | Description |
 |---------|-------------|
 | `tracker.py add --tool <name> --data <json>` | Record a token usage entry |
+| `tracker.py import --tool <name> --file <path\|->` | Record many entries in one transaction (all or nothing) |
 | `tracker.py summary` | Overall totals per tool + daily breakdown |
-| `tracker.py report --tool <name>` | Per-task detail for one tool |
+| `tracker.py report --tool <name> [--limit N]` | Per-task detail for one tool (optionally only the newest N) |
 | `tracker.py export --format csv\|json [--tool <name>]` | Export all or filtered data |
 
 ## Input Formats
@@ -96,12 +101,22 @@ If `usageMetadata` is absent, the Gemini adapter estimates tokens using `len(tex
 
 ## Storage
 
-Data is persisted in `token_usage.db` (SQLite) with two tables:
+Data is persisted in `token_usage.db` (SQLite, WAL mode) in the current working directory:
 
 | Table | Contents |
 |-------|---------|
 | `tasks` | One row per recorded task (task_id, tool, prompt/completion/total tokens, timestamp) |
-| `tool_stats` | Running totals per tool (total_tokens, task_count) — updated on every insert |
+| `tool_stats` | Totals per tool, maintained by triggers |
+| `daily_stats` | Totals per day and tool, maintained by triggers |
+
+- `summary` reads only the two aggregate tables, so its cost does not grow with the number of tasks.
+- `report` and `export` stream rows, so memory use stays flat.
+- Databases from earlier versions are migrated automatically on first run (about 15 s per million rows). Rows with invalid values are moved to a `tasks_quarantine` table, not deleted. **Back up `token_usage.db` first, and do not run an older version of the tool against a migrated database.**
+- WAL mode creates `token_usage.db-wal` / `-shm` side files and is not supported on network filesystems.
+
+## Input Validation
+
+Token counts must be integers from 0 to 1,000,000,000,000. Strings, floats, `null`, negative values and non-object JSON are rejected. CSV export prefixes text cells that look like spreadsheet formulas with `'`.
 
 ## Layering
 
@@ -117,7 +132,8 @@ reporter.py  →  aggregator.py  →  storage.py
 
 1. Create `token_tracker/adapters/mytool.py` extending `BaseAdapter`
 2. Set `tool_name = "mytool"` and implement `parse(data: dict) -> TaskRecord`
-   - Use `self._first(usage, "key_a", "key_b")` to read a field under multiple possible key names
+   - Use `self._section(data, "usage", default=data)` to get the nested usage object safely
+   - Use `self._first(usage, "key_a", "key_b")` to read a validated token count under multiple possible key names
    - Use `self._record(prompt, completion, total)` to build the `TaskRecord` (computes `total` from `prompt + completion` when `total` is `None`)
 3. Register it in `token_tracker/registry.py`:
    ```python

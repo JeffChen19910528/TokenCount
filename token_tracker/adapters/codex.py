@@ -6,7 +6,7 @@ class CodexAdapter(BaseAdapter):
     tool_name = "codex"
 
     def parse(self, data: dict) -> TaskRecord:
-        usage = data.get("usage", data)
+        usage = self._section(data, "usage", default=data)
         prompt = self._first(usage, "prompt_tokens")
         completion = self._first(usage, "completion_tokens")
         total = usage.get("total_tokens")

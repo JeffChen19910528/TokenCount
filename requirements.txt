@@ -1,1 +1,2 @@
-python>=3.10
+# Runtime: Python 3.10+, standard library only (no third-party packages).
+# Tests: python -m pip install pytest
