@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token 用量儀錶板</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666;
+  --grid:#e7e7e7; --axis:#c2c2c2; --ring:rgba(11,11,11,.10);
+  --claude:#257de0; --codex:#f47230; --gemini:#00b894;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
+    --grid:#303030; --axis:#474747; --ring:rgba(255,255,255,.10);
+    --claude:#338ced; --codex:#e76624; --gemini:#00a888;
+  }
+}
+* { box-sizing:border-box; }
+body { margin:0; padding:24px; background:var(--page); color:var(--ink);
+       font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:1080px; margin:auto; display:grid; gap:16px; }
+header { display:flex; flex-wrap:wrap; gap:12px; align-items:baseline; justify-content:space-between; }
+h1 { font-size:20px; margin:0; }
+h2 { font-size:14px; margin:0 0 12px; }
+.muted { color:var(--ink2); }
+.filters { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+button { font:inherit; color:var(--ink2); background:var(--surface); border:1px solid var(--ring);
+         border-radius:6px; padding:4px 12px; cursor:pointer; }
+button[aria-pressed=true] { color:var(--ink); font-weight:600; border-color:var(--ink2); }
+.card { background:var(--surface); border:1px solid var(--ring); border-radius:8px; padding:16px; min-width:0; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px; }
+.parts { display:flex; flex-wrap:wrap; column-gap:12px; }
+.value { font-size:32px; font-weight:600; }
+.dot { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; }
+.legend { display:flex; gap:16px; color:var(--ink2); margin-bottom:8px; }
+.chart { position:relative; }
+svg { display:block; width:100%; }
+svg text { fill:var(--ink2); font-size:11px; font-variant-numeric:tabular-nums; }
+.tip { position:absolute; pointer-events:none; background:var(--surface); border:1px solid var(--axis);
+       border-radius:6px; padding:8px 10px; white-space:nowrap; display:none; }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+th, td { padding:6px 8px; border-bottom:1px solid var(--grid); text-align:right; white-space:nowrap; }
+th { color:var(--ink2); font-weight:500; }
+th.l, td.l { text-align:left; }
+summary { cursor:pointer; color:var(--ink2); margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Token 用量儀錶板</h1>
+    <span class="muted" id="status" role="status">連線中…</span>
+  </header>
+  <div class="filters">
+    <span id="ranges" class="filters">
+      <button data-range="today">今天</button>
+      <button data-range="7d">近 7 天</button>
+      <button data-range="30d">近 30 天</button>
+      <button data-range="all">全部</button>
+    </span>
+    <label class="muted"><input type="checkbox" id="cache" checked> 計入快取讀取</label>
+  </div>
+  <section class="tiles" id="tiles"></section>
+  <section class="card">
+    <h2 id="chartTitle">用量趨勢</h2>
+    <div class="legend" id="legend"></div>
+    <div class="chart" id="chart"></div>
+    <details><summary>以表格檢視</summary><div class="scroll" id="bucketTable"></div></details>
+  </section>
+  <section class="card"><h2>依模型</h2><div class="scroll" id="models"></div></section>
+  <section class="card"><h2>最近 20 筆</h2><div class="scroll" id="recent"></div></section>
+</main>
+<script>
+const TOOLS = { claude:"Claude Code", codex:"OpenAI Codex", gemini:"Gemini CLI" };
+const $ = id => document.getElementById(id);
+const fmt = n => n.toLocaleString("en-US");
+const short = n => n >= 1e9 ? (n/1e9).toFixed(1)+"B" : n >= 1e6 ? (n/1e6).toFixed(1)+"M"
+                 : n >= 1e3 ? (n/1e3).toFixed(1)+"K" : String(n);
+const total = r => r.input + r.output + ($("cache").checked ? r.cached : 0);
+let range = "today", data = null, lastBody = "", hovering = false;
+
+function el(tag, attrs = {}, ...children) {
+  const svg = ["svg","path","line","text","rect"].includes(tag);
+  const node = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+const dot = tool => el("span", { class:"dot", style:`background:var(--${tool})` });
+
+function table(heads, rows, textCols) {
+  if (!rows.length) return el("div", { class:"muted" }, "此期間沒有資料");
+  const cls = i => i < textCols ? { class:"l" } : {};
+  return el("table", {},
+    el("thead", {}, el("tr", {}, ...heads.map((h, i) => el("th", cls(i), h)))),
+    el("tbody", {}, ...rows.map(r => el("tr", {}, ...r.map((c, i) => el("td", cls(i), c))))));
+}
+
+function tile(label, rows, tool) {
+  const sum = k => rows.reduce((a, r) => a + r[k], 0);
+  const value = rows.reduce((a, r) => a + total(r), 0);
+  return el("div", { class:"card" },
+    el("div", { class:"muted" }, ...(tool ? [dot(tool)] : []), label),
+    el("div", { class:"value", title:fmt(value) }, short(value)),
+    el("div", { class:"muted parts" }, ...[["輸入","input"], ["快取","cached"], ["輸出","output"]]
+      .map(([name, k]) => el("span", {}, `${name} ${short(sum(k))}`))),
+    el("div", { class:"muted" }, `${fmt(sum("requests"))} 次請求`));
+}
+
+// Every hour / day in the range, so gaps with no usage stay visible.
+function bucketKeys(rows) {
+  const pad = n => String(n).padStart(2, "0");
+  const day = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  const now = new Date(), keys = [];
+  if (range === "today") {
+    for (let h = 0; h <= now.getHours(); h++) keys.push(`${day(now)} ${pad(h)}:00`);
+    return keys;
+  }
+  const first = range === "all" ? (rows[0] ? new Date(rows[0].bucket + "T00:00") : now)
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate() - (range === "7d" ? 6 : 29));
+  for (const d = new Date(first); d <= now; d.setDate(d.getDate() + 1)) keys.push(day(d));
+  return keys;
+}
+
+function chart(keys, byKey, tools) {
+  const box = $("chart"), W = Math.max(box.clientWidth, 300), H = 260, L = 48, B = 24, T = 8;
+  const sums = keys.map(k => tools.reduce((a, t) => a + (byKey[k]?.[t] ? total(byKey[k][t]) : 0), 0));
+  const max = Math.max(...sums, 1);
+  const pow = 10 ** Math.floor(Math.log10(max / 4 || 1));
+  const step = Math.max(1, [1, 2, 2.5, 5, 10].map(m => m * pow).find(s => s * 4 >= max));
+  const top = Math.ceil(max / step) * step;
+  const y = v => T + (H - T - B) * (1 - v / top);
+  const slot = (W - L) / keys.length, bw = Math.max(1, Math.min(32, slot - 2));
+  const svg = el("svg", { viewBox:`0 0 ${W} ${H}`, height:H, role:"img", "aria-label":"各工具 token 用量堆疊長條圖" });
+  for (let v = 0; v <= top; v += step) {
+    svg.append(el("line", { x1:L, x2:W, y1:y(v), y2:y(v), stroke:`var(--${v ? "grid" : "axis"})` }),
+               el("text", { x:L-6, y:y(v)+4, "text-anchor":"end" }, short(v)));
+  }
+  const tip = el("div", { class:"tip" });
+  const every = Math.ceil(keys.length / Math.max(1, Math.floor((W - L) / 56)));
+  keys.forEach((k, i) => {
+    const x = L + i * slot + (slot - bw) / 2;
+    const present = tools.filter(t => byKey[k]?.[t] && total(byKey[k][t]) > 0);
+    let base = 0;
+    present.forEach((t, n) => {
+      const bottom = y(base) - (n ? 2 : 0);   // 2px surface gap between segments
+      base += total(byKey[k][t]);
+      const yTop = Math.min(y(base), bottom - 1), r = n === present.length - 1 ? Math.min(4, bw/2, bottom-yTop) : 0;
+      svg.append(el("path", { fill:`var(--${t})`,
+        d:`M${x},${bottom}V${yTop+r}Q${x},${yTop} ${x+r},${yTop}H${x+bw-r}Q${x+bw},${yTop} ${x+bw},${yTop+r}V${bottom}Z` }));
+    });
+    const label = range === "today" ? k.slice(11) : k.slice(5);
+    if (i % every === 0) svg.append(el("text", { x:x+bw/2, y:H-6, "text-anchor":"middle" }, label));
+    const hit = el("rect", { x:L+i*slot, y:T, width:slot, height:H-T-B, fill:"transparent" });
+    hit.addEventListener("pointerenter", () => {
+      hovering = true;
+      tip.replaceChildren(el("div", {}, k),
+        ...present.map(t => el("div", {}, dot(t), `${TOOLS[t]}　${fmt(total(byKey[k][t]))}`)),
+        el("div", { class:"muted" }, `合計 ${fmt(sums[i])}`));
+      tip.style.display = "block";
+      tip.style.left = Math.max(0, Math.min(x + bw + 8, W - tip.offsetWidth)) + "px";
+      tip.style.top = "8px";
+    });
+    hit.addEventListener("pointerleave", () => { hovering = false; tip.style.display = "none"; });
+    svg.append(hit);
+  });
+  hovering = false;
+  box.replaceChildren(svg, tip);
+}
+
+function render() {
+  if (!data) return;
+  const tools = Object.keys(TOOLS);
+  $("tiles").replaceChildren(tile("全部工具", data.tools),
+    ...tools.map(t => tile(TOOLS[t], data.tools.filter(r => r.tool === t), t)));
+  $("legend").replaceChildren(...tools.map(t => el("span", {}, dot(t), TOOLS[t])));
+  $("chartTitle").textContent = range === "today" ? "每小時用量" : "每日用量";
+
+  const byKey = {};
+  for (const r of data.buckets) (byKey[r.bucket] ??= {})[r.tool] = r;
+  const keys = bucketKeys(data.buckets);
+  chart(keys, byKey, tools);
+
+  $("bucketTable").replaceChildren(table(["時間", ...tools.map(t => TOOLS[t])],
+    keys.filter(k => byKey[k]).reverse().map(k =>
+      [k, ...tools.map(t => byKey[k][t] ? fmt(total(byKey[k][t])) : "0")]), 1));
+  $("models").replaceChildren(table(["工具", "模型", "輸入", "快取讀取", "輸出", "請求數"],
+    data.models.map(r => [TOOLS[r.tool] ?? r.tool, r.model, fmt(r.input), fmt(r.cached), fmt(r.output), fmt(r.requests)]), 2));
+  $("recent").replaceChildren(table(["時間", "工具", "模型", "輸入", "快取讀取", "輸出"],
+    data.recent.map(r => [new Date(r.timestamp).toLocaleString("zh-TW", { hour12:false }),
+      TOOLS[r.tool] ?? r.tool, r.model, fmt(r.input), fmt(r.cached), fmt(r.output)]), 3));
+}
+
+async function refresh() {
+  const asked = range;
+  try {
+    const res = await fetch(`/api/stats?range=${asked}`);
+    if (!res.ok) throw new Error(res.status);
+    const next = await res.json();
+    if (asked !== range) return;
+    const { monitor, ...usage } = next;
+    const body = asked + JSON.stringify(usage);
+    $("status").textContent = monitor.error ? `⚠ 讀取錯誤：${monitor.error}`
+      : monitor.last_scan ? `● 監控中 · 最後掃描 ${new Date(monitor.last_scan).toLocaleTimeString("zh-TW", { hour12:false })}`
+      : "首次掃描中，數字會陸續增加…";
+    if (body !== lastBody && !hovering) { lastBody = body; data = next; render(); }
+  } catch {
+    $("status").textContent = "⚠ 無法連線到監控程式（畫面為最後一次資料）";
+  }
+}
+
+function setRange(next) {
+  range = next;
+  for (const b of $("ranges").children) b.setAttribute("aria-pressed", b.dataset.range === range);
+  refresh();
+}
+$("ranges").addEventListener("click", e => e.target.dataset.range && setRange(e.target.dataset.range));
+$("cache").addEventListener("change", render);
+addEventListener("resize", render);
+setRange("today");
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

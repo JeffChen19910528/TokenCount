@@ -53,7 +53,8 @@ def print_tool_report(tool: str) -> None:
 
 def export_data(fmt: str, tool: str | None = None) -> None:
     tasks = list_tasks(tool)
-    fields = ["task_id", "tool", "prompt_tokens", "completion_tokens", "total_tokens", "timestamp"]
+    fields = ["task_id", "tool", "prompt_tokens", "completion_tokens", "total_tokens", "timestamp",
+              "model", "cached_tokens", "source"]
 
     if fmt == "csv":
         writer = csv.DictWriter(sys.stdout, fieldnames=fields)

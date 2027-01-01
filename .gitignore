@@ -5,6 +5,8 @@ SKILL.md
 
 # Database
 token_usage.db
+token_usage.db-*
+tracker.log
 
 # Python
 __pycache__/

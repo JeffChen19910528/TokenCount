@@ -4,6 +4,32 @@
 
 A unified CLI tool for tracking token usage across multiple LLM tools: **Claude Code**, **OpenAI Codex**, and **Gemini CLI**.
 
+## Background Monitoring & Dashboard
+
+```bash
+python tracker.py start     # run in the background
+python tracker.py status    # is it running?
+python tracker.py stop      # stop it
+```
+
+Then open <http://127.0.0.1:8765/>. (`python tracker.py serve` runs it in the foreground; `--port` and `--interval` are optional.)
+
+The monitor reads the local logs each tool already writes, every 3 seconds. No API keys or proxy are needed.
+
+| Tool | Log location | Status |
+|------|--------------|--------|
+| Claude Code | `~/.claude/projects/**/*.jsonl` | Verified against real logs |
+| OpenAI Codex | `~/.codex/sessions/**/*.jsonl` | Verified against real logs |
+| Gemini CLI | `~/.gemini/tmp/*/chats/` | Covered by unit tests only, not verified against real usage data |
+
+- Only token counts, model names, message/session ids and timestamps are stored, never conversation text.
+- The server listens on `127.0.0.1` only.
+- The first scan reads all existing history and can take around a minute; rescans never double count.
+- "Input" excludes cache reads, which are shown separately and can be left out of the totals with a checkbox.
+- Only usage written to these local logs is counted. Web and desktop chat apps and direct API calls are not.
+- The monitor does not start automatically after a reboot; run `start` again.
+- Errors are written to `tracker.log`.
+
 ## Project Structure
 
 ```
@@ -16,6 +42,9 @@ TokenCount/
 │   ├── registry.py              # Adapter registry (register / get_adapter)
 │   ├── storage.py               # SQLite backend  →  token_usage.db
 │   ├── aggregator.py            # Per-tool and daily aggregation (only layer that touches storage)
+│   ├── monitor.py               # Reads local AI tool logs
+│   ├── server.py                # Dashboard server, background start / stop
+│   ├── dashboard.html           # Live dashboard page
 │   ├── reporter.py              # CLI output, CSV / JSON export (goes through aggregator only)
 │   └── adapters/
 │       ├── __init__.py
@@ -29,8 +58,9 @@ TokenCount/
 │   ├── codex_response.json
 │   ├── gemini_response.json
 │   └── gemini_no_usage.json     # Gemini without usageMetadata (triggers estimation)
-└── tests/                       # 40 unit tests — pytest
+└── tests/                       # 48 unit tests — pytest
     ├── test_adapters.py         # 15 tests: parse logic, fallback, unique IDs
+    ├── test_monitor.py          #  8 tests: log parsing, no double counting, server
     ├── test_storage.py          #  9 tests: CRUD, filtering, stats accumulation
     ├── test_aggregator.py       #  5 tests: tool totals, daily grouping
     ├── test_registry.py         #  4 tests: lookup, unknown tool, custom adapter
@@ -76,6 +106,8 @@ python -m pytest tests/ -v
 | `tracker.py summary` | Overall totals per tool + daily breakdown |
 | `tracker.py report --tool <name>` | Per-task detail for one tool |
 | `tracker.py export --format csv\|json [--tool <name>]` | Export all or filtered data |
+| `tracker.py start` / `stop` / `status` | Manage the background monitor and dashboard |
+| `tracker.py serve` | Run the monitor and dashboard in the foreground |
 
 ## Input Formats
 
@@ -102,7 +134,7 @@ Data is persisted in `token_usage.db` (SQLite) with two tables:
 
 | Table | Contents |
 |-------|---------|
-| `tasks` | One row per recorded task (task_id, tool, prompt/completion/total tokens, timestamp) |
+| `tasks` | One row per recorded task (task_id, tool, prompt/completion/total tokens, timestamp, model, cached_tokens, source) |
 | `tool_stats` | Running totals per tool (total_tokens, task_count) — updated on every insert |
 
 ## Layering

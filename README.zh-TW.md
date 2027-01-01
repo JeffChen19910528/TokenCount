@@ -4,6 +4,32 @@
 
 一個整合式的命令列工具，用來追蹤多種 LLM 工具的 token 用量：**Claude Code**、**OpenAI Codex** 與 **Gemini CLI**。
 
+## 背景監控與儀錶板
+
+```bash
+python tracker.py start     # 在背景啟動
+python tracker.py status    # 查看是否執行中
+python tracker.py stop      # 停止
+```
+
+啟動後開啟 <http://127.0.0.1:8765/>。（`python tracker.py serve` 會在前景執行；`--port` 與 `--interval` 為選填。）
+
+監控程式每 3 秒讀取一次各工具原本就會寫入的本機紀錄，不需要 API 金鑰或代理伺服器。
+
+| 工具 | 紀錄位置 | 驗證狀態 |
+|------|----------|----------|
+| Claude Code | `~/.claude/projects/**/*.jsonl` | 已用真實紀錄核對 |
+| OpenAI Codex | `~/.codex/sessions/**/*.jsonl` | 已用真實紀錄核對 |
+| Gemini CLI | `~/.gemini/tmp/*/chats/` | 僅有單元測試，尚未用真實用量資料驗證 |
+
+- 只儲存 token 數、模型名稱、訊息／工作階段 ID 與時間戳記，不儲存對話內容。
+- 伺服器只監聽 `127.0.0.1`。
+- 首次掃描會讀取所有既有紀錄，可能需要約一分鐘；重新掃描不會重複計算。
+- 「輸入」不含快取讀取；快取讀取另外顯示，也可以用核取方塊排除在總數之外。
+- 只計算寫入上述本機紀錄的用量，不包含網頁版、桌面版聊天與直接呼叫 API。
+- 重新開機後不會自動啟動，需要再執行一次 `start`。
+- 錯誤訊息寫在 `tracker.log`。
+
 ## 專案結構
 
 ```
@@ -16,6 +42,9 @@ TokenCount/
 │   ├── registry.py              # Adapter 註冊表（register / get_adapter）
 │   ├── storage.py               # SQLite 儲存後端  →  token_usage.db
 │   ├── aggregator.py            # 依工具與日期彙總（唯一會存取 storage 的層級）
+│   ├── monitor.py               # 讀取本機 AI 工具紀錄
+│   ├── server.py                # 儀錶板伺服器、背景啟動與停止
+│   ├── dashboard.html           # 即時儀錶板頁面
 │   ├── reporter.py              # CLI 輸出、CSV / JSON 匯出（只透過 aggregator 取得資料）
 │   └── adapters/
 │       ├── __init__.py
@@ -29,8 +58,9 @@ TokenCount/
 │   ├── codex_response.json
 │   ├── gemini_response.json
 │   └── gemini_no_usage.json     # 不含 usageMetadata 的 Gemini 回應（會觸發估算）
-└── tests/                       # 40 個單元測試 — pytest
+└── tests/                       # 48 個單元測試 — pytest
     ├── test_adapters.py         # 15 個測試：解析邏輯、備援處理、唯一 ID
+    ├── test_monitor.py          #  8 個測試：紀錄解析、不重複計算、伺服器
     ├── test_storage.py          #  9 個測試：CRUD、篩選、統計累加
     ├── test_aggregator.py       #  5 個測試：各工具總量、依日期分組
     ├── test_registry.py         #  4 個測試：查詢、未知工具、自訂 adapter
@@ -76,6 +106,8 @@ python -m pytest tests/ -v
 | `tracker.py summary` | 各工具總量與每日明細 |
 | `tracker.py report --tool <name>` | 單一工具的逐筆任務明細 |
 | `tracker.py export --format csv\|json [--tool <name>]` | 匯出全部或篩選後的資料 |
+| `tracker.py start` / `stop` / `status` | 管理背景監控與儀錶板 |
+| `tracker.py serve` | 在前景執行監控與儀錶板 |
 
 ## 輸入格式
 
@@ -102,7 +134,7 @@ python -m pytest tests/ -v
 
 | 資料表 | 內容 |
 |-------|---------|
-| `tasks` | 每筆任務紀錄一列（task_id、tool、prompt/completion/total token 數、時間戳記） |
+| `tasks` | 每筆任務紀錄一列（task_id、tool、prompt/completion/total token 數、時間戳記、model、cached_tokens、source） |
 | `tool_stats` | 各工具的累計值（total_tokens、task_count），每次新增時更新 |
 
 ## 分層架構

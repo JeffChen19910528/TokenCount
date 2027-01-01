@@ -1,4 +1,4 @@
-from .storage import get_tool_stats, get_tasks, get_daily_stats
+from .storage import get_tool_stats, get_tasks, get_daily_stats, get_monitored_stats
 
 
 def summarize() -> dict:
@@ -16,6 +16,10 @@ def tool_report(tool: str) -> dict:
         "total_tokens": sum(t["total_tokens"] for t in tasks),
         "tasks": tasks,
     }
+
+
+def live_stats(days: int | None = None) -> dict:
+    return get_monitored_stats(days)
 
 
 def list_tasks(tool: str | None = None) -> list[dict]:

@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from token_tracker import registry, storage, reporter
+from token_tracker import registry, storage, reporter, server
 
 
 def cmd_add(args: argparse.Namespace) -> None:
@@ -25,6 +25,22 @@ def cmd_report(args: argparse.Namespace) -> None:
 
 def cmd_export(args: argparse.Namespace) -> None:
     reporter.export_data(args.format, getattr(args, "tool", None))
+
+
+def cmd_serve(args: argparse.Namespace) -> None:
+    server.serve(args.port, args.interval)
+
+
+def cmd_start(args: argparse.Namespace) -> None:
+    server.start(args.port, args.interval)
+
+
+def cmd_stop(args: argparse.Namespace) -> None:
+    server.stop(args.port)
+
+
+def cmd_status(args: argparse.Namespace) -> None:
+    server.status(args.port)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,6 +71,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", required=True, choices=["csv", "json"])
     p.add_argument("--tool", choices=tools, help="Filter by tool (optional)")
     p.set_defaults(func=cmd_export)
+
+    # monitor / dashboard
+    for name, func, text in (
+        ("start", cmd_start, "Start the monitor and dashboard in the background"),
+        ("stop", cmd_stop, "Stop the background monitor"),
+        ("status", cmd_status, "Show whether the monitor is running"),
+        ("serve", cmd_serve, "Run the monitor and dashboard in the foreground"),
+    ):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--port", type=int, default=server.DEFAULT_PORT)
+        if name in ("start", "serve"):
+            p.add_argument("--interval", type=float, default=3.0, help="Scan interval in seconds")
+        p.set_defaults(func=func)
 
     return parser
 
