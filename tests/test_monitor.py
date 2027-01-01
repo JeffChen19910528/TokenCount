@@ -102,6 +102,7 @@ class TestServer(MonitorTestCase):
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
     def tearDown(self):
+        self.server.closing.set()
         self.server.shutdown()
         self.server.server_close()
         super().tearDown()
@@ -116,6 +117,27 @@ class TestServer(MonitorTestCase):
         data = json.load(self.open("/api/stats?range=all"))
         self.assertEqual(data["tools"][0], {"tool": "claude", "input": 30, "cached": 70,
                                             "output": 50, "requests": 1})
+
+    def watch(self, **grace):
+        watcher = threading.Thread(
+            target=self.server.watch_viewers, kwargs=grace, daemon=True)
+        watcher.start()
+        return watcher
+
+    def test_stops_after_dashboard_closes(self):
+        page = self.open("/api/session")
+        page.readline()  # connected
+        watcher = self.watch(close_grace=0.3, open_grace=0.3)
+        watcher.join(1)
+        self.assertTrue(watcher.is_alive(), "stopped while the page was open")
+        page.close()
+        watcher.join(10)
+        self.assertFalse(watcher.is_alive())
+
+    def test_stops_if_no_dashboard_ever_opens(self):
+        watcher = self.watch(close_grace=30, open_grace=0.3)
+        watcher.join(5)
+        self.assertFalse(watcher.is_alive())
 
     def test_foreign_host_and_bare_shutdown_are_rejected(self):
         for path, kwargs in (("/api/stats", {"headers": {"Host": "evil.example"}}),

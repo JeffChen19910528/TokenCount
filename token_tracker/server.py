@@ -1,4 +1,8 @@
-"""Local dashboard server plus background start / stop / status."""
+"""Local dashboard server plus background start / stop / status.
+
+The monitor only lives while a dashboard is open: each page holds a connection
+to /api/session, and the process exits once the last one is gone.
+"""
 import json
 import os
 import subprocess
@@ -6,6 +10,7 @@ import sys
 import threading
 import time
 import urllib.request
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -20,12 +25,40 @@ LOG_PATH = ROOT / "tracker.log"
 DASHBOARD = Path(__file__).with_name("dashboard.html")
 RANGES = {"today": 1, "7d": 7, "30d": 30, "all": None}
 SHUTDOWN_HEADER = "X-Tracker-Shutdown"
+CLOSE_GRACE = 5.0    # lets a page reload reconnect
+OPEN_GRACE = 60.0    # time allowed for the first page to connect
 
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     # On Windows, address reuse would let a second instance bind the same port.
     allow_reuse_address = os.name != "nt"
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.closing = threading.Event()
+        self._lock = threading.Lock()
+        self._viewers = 0
+        self._idle_since = time.monotonic()
+        self._had_viewer = False
+
+    def add_viewer(self, change: int) -> None:
+        with self._lock:
+            self._viewers += change
+            self._had_viewer = True
+            self._idle_since = time.monotonic()
+
+    def watch_viewers(self, close_grace: float = CLOSE_GRACE,
+                      open_grace: float = OPEN_GRACE) -> None:
+        """Block until no dashboard has been open for a while, then shut down."""
+        while not self.closing.wait(0.2):
+            with self._lock:
+                grace = close_grace if self._had_viewer else open_grace
+                idle = not self._viewers and time.monotonic() - self._idle_since >= grace
+            if idle:
+                print("No dashboard open - monitor stopped.", flush=True)
+                self.shutdown()
+                return
 
 
 def make_server(port: int, monitor: Monitor) -> _Server:
@@ -49,6 +82,22 @@ def make_server(port: int, monitor: Monitor) -> _Server:
             self._json({"error": "forbidden"}, 403)
             return False
 
+        def _session(self) -> None:
+            """Stay connected for as long as the dashboard page is open."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.server.add_viewer(1)
+            try:
+                while not self.server.closing.is_set():
+                    self.wfile.write(b": ping\n\n")  # fails once the page is gone
+                    self.server.closing.wait(1)
+            except OSError:
+                pass
+            finally:
+                self.server.add_viewer(-1)
+
         def do_GET(self) -> None:
             if not self._local_host():
                 return
@@ -60,6 +109,8 @@ def make_server(port: int, monitor: Monitor) -> _Server:
                 data = aggregator.live_stats(RANGES.get(name, 1))
                 data["monitor"] = {"last_scan": monitor.last_scan, "error": monitor.last_error}
                 self._json(data)
+            elif url.path == "/api/session":
+                self._session()
             elif url.path == "/api/health":
                 self._json({"app": "token-tracker", "pid": os.getpid(),
                             "last_scan": monitor.last_scan})
@@ -91,6 +142,7 @@ def serve(port: int = DEFAULT_PORT, interval: float = 3.0) -> None:
     stop_event = threading.Event()
     worker = threading.Thread(target=monitor.run, args=(interval, stop_event), daemon=True)
     worker.start()
+    threading.Thread(target=server.watch_viewers, daemon=True).start()
     print(f"Dashboard: http://{HOST}:{port}/", flush=True)
     try:
         server.serve_forever()
@@ -98,6 +150,7 @@ def serve(port: int = DEFAULT_PORT, interval: float = 3.0) -> None:
         pass
     finally:
         stop_event.set()
+        server.closing.set()
         server.server_close()
         worker.join(timeout=10)
 
@@ -123,6 +176,7 @@ def start(port: int = DEFAULT_PORT, interval: float = 3.0) -> None:
     url = f"http://{HOST}:{port}/"
     if _health(port):
         print(f"Already running: {url}")
+        webbrowser.open(url)
         return
     detach = (
         {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -136,7 +190,9 @@ def start(port: int = DEFAULT_PORT, interval: float = 3.0) -> None:
         )
     for _ in range(50):
         if _health(port):
-            print(f"Monitor started in the background.\nDashboard: {url}")
+            print(f"Monitor started in the background.\nDashboard: {url}\n"
+                  "It stops by itself when you close the dashboard.")
+            webbrowser.open(url)
             return
         if process.poll() is not None:
             break

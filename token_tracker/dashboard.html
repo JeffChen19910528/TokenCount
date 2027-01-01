@@ -52,8 +52,11 @@ summary { cursor:pointer; color:var(--ink2); margin-top:8px; }
 <body>
 <main>
   <header>
-    <h1>Token 用量儀錶板</h1>
-    <span class="muted" id="status" role="status">連線中…</span>
+    <div><h1>Token 用量儀錶板</h1><div class="muted">關閉此頁面，背景監控就會停止</div></div>
+    <span class="filters">
+      <span class="muted" id="status" role="status">連線中…</span>
+      <button id="stop">停止監控</button>
+    </span>
   </header>
   <div class="filters">
     <span id="ranges" class="filters">
@@ -81,7 +84,7 @@ const fmt = n => n.toLocaleString("en-US");
 const short = n => n >= 1e9 ? (n/1e9).toFixed(1)+"B" : n >= 1e6 ? (n/1e6).toFixed(1)+"M"
                  : n >= 1e3 ? (n/1e3).toFixed(1)+"K" : String(n);
 const total = r => r.input + r.output + ($("cache").checked ? r.cached : 0);
-let range = "today", data = null, lastBody = "", hovering = false;
+let range = "today", data = null, lastBody = "", hovering = false, stopped = false;
 
 function el(tag, attrs = {}, ...children) {
   const svg = ["svg","path","line","text","rect"].includes(tag);
@@ -196,12 +199,13 @@ function render() {
 }
 
 async function refresh() {
+  if (stopped) return;
   const asked = range;
   try {
     const res = await fetch(`/api/stats?range=${asked}`);
     if (!res.ok) throw new Error(res.status);
     const next = await res.json();
-    if (asked !== range) return;
+    if (asked !== range || stopped) return;
     const { monitor, ...usage } = next;
     const body = asked + JSON.stringify(usage);
     $("status").textContent = monitor.error ? `⚠ 讀取錯誤：${monitor.error}`
@@ -209,7 +213,7 @@ async function refresh() {
       : "首次掃描中，數字會陸續增加…";
     if (body !== lastBody && !hovering) { lastBody = body; data = next; render(); }
   } catch {
-    $("status").textContent = "⚠ 無法連線到監控程式（畫面為最後一次資料）";
+    $("status").textContent = "■ 監控未執行（畫面為最後一次資料）";
   }
 }
 
@@ -218,6 +222,22 @@ function setRange(next) {
   for (const b of $("ranges").children) b.setAttribute("aria-pressed", b.dataset.range === range);
   refresh();
 }
+// Open for as long as this page is; the monitor exits when it closes.
+const session = new EventSource("/api/session");
+
+$("stop").addEventListener("click", async () => {
+  try {
+    const res = await fetch("/api/shutdown", { method:"POST", headers:{ "X-Tracker-Shutdown":"1" } });
+    if (!res.ok) throw new Error(res.status);
+  } catch {
+    $("status").textContent = "⚠ 停止失敗，請執行 python tracker.py stop";
+    return;
+  }
+  stopped = true;
+  session.close();
+  $("stop").disabled = true;
+  $("status").textContent = "■ 監控已停止（畫面為最後一次資料）";
+});
 $("ranges").addEventListener("click", e => e.target.dataset.range && setRange(e.target.dataset.range));
 $("cache").addEventListener("change", render);
 addEventListener("resize", render);

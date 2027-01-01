@@ -7,12 +7,12 @@ A unified CLI tool for tracking token usage across multiple LLM tools: **Claude 
 ## Background Monitoring & Dashboard
 
 ```bash
-python tracker.py start     # run in the background
+python tracker.py start     # run in the background and open the dashboard
 python tracker.py status    # is it running?
 python tracker.py stop      # stop it
 ```
 
-Then open <http://127.0.0.1:8765/>. (`python tracker.py serve` runs it in the foreground; `--port` and `--interval` are optional.)
+**Closing the dashboard stops the monitor.** Once every dashboard tab is closed, the background process exits within a few seconds. It also exits if no dashboard is opened within 60 seconds of starting, and the dashboard has a stop button. The dashboard is at <http://127.0.0.1:8765/>. (`python tracker.py serve` runs it in the foreground; `--port` and `--interval` are optional.)
 
 The monitor reads the local logs each tool already writes, every 3 seconds. No API keys or proxy are needed.
 
@@ -27,7 +27,7 @@ The monitor reads the local logs each tool already writes, every 3 seconds. No A
 - The first scan reads all existing history and can take around a minute; rescans never double count.
 - "Input" excludes cache reads, which are shown separately and can be left out of the totals with a checkbox.
 - Only usage written to these local logs is counted. Web and desktop chat apps and direct API calls are not.
-- The monitor does not start automatically after a reboot; run `start` again.
+- The monitor never starts by itself; run `start` when you want it.
 - Errors are written to `tracker.log`.
 
 ## Project Structure
@@ -58,9 +58,9 @@ TokenCount/
 │   ├── codex_response.json
 │   ├── gemini_response.json
 │   └── gemini_no_usage.json     # Gemini without usageMetadata (triggers estimation)
-└── tests/                       # 48 unit tests — pytest
+└── tests/                       # 50 unit tests — pytest
     ├── test_adapters.py         # 15 tests: parse logic, fallback, unique IDs
-    ├── test_monitor.py          #  8 tests: log parsing, no double counting, server
+    ├── test_monitor.py          # 10 tests: log parsing, no double counting, server, auto-stop
     ├── test_storage.py          #  9 tests: CRUD, filtering, stats accumulation
     ├── test_aggregator.py       #  5 tests: tool totals, daily grouping
     ├── test_registry.py         #  4 tests: lookup, unknown tool, custom adapter

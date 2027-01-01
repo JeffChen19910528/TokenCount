@@ -7,12 +7,12 @@
 ## 背景監控與儀錶板
 
 ```bash
-python tracker.py start     # 在背景啟動
+python tracker.py start     # 在背景啟動並開啟儀錶板
 python tracker.py status    # 查看是否執行中
 python tracker.py stop      # 停止
 ```
 
-啟動後開啟 <http://127.0.0.1:8765/>。（`python tracker.py serve` 會在前景執行；`--port` 與 `--interval` 為選填。）
+**關閉儀錶板就會停止監控。**所有儀錶板分頁關閉後，背景程式會在幾秒內結束；啟動後 60 秒內沒有開啟儀錶板也會結束；儀錶板上另有「停止監控」按鈕。儀錶板網址為 <http://127.0.0.1:8765/>。（`python tracker.py serve` 會在前景執行；`--port` 與 `--interval` 為選填。）
 
 監控程式每 3 秒讀取一次各工具原本就會寫入的本機紀錄，不需要 API 金鑰或代理伺服器。
 
@@ -27,7 +27,7 @@ python tracker.py stop      # 停止
 - 首次掃描會讀取所有既有紀錄，可能需要約一分鐘；重新掃描不會重複計算。
 - 「輸入」不含快取讀取；快取讀取另外顯示，也可以用核取方塊排除在總數之外。
 - 只計算寫入上述本機紀錄的用量，不包含網頁版、桌面版聊天與直接呼叫 API。
-- 重新開機後不會自動啟動，需要再執行一次 `start`。
+- 監控程式不會自行啟動，需要時再執行 `start`。
 - 錯誤訊息寫在 `tracker.log`。
 
 ## 專案結構
@@ -58,9 +58,9 @@ TokenCount/
 │   ├── codex_response.json
 │   ├── gemini_response.json
 │   └── gemini_no_usage.json     # 不含 usageMetadata 的 Gemini 回應（會觸發估算）
-└── tests/                       # 48 個單元測試 — pytest
+└── tests/                       # 50 個單元測試 — pytest
     ├── test_adapters.py         # 15 個測試：解析邏輯、備援處理、唯一 ID
-    ├── test_monitor.py          #  8 個測試：紀錄解析、不重複計算、伺服器
+    ├── test_monitor.py          # 10 個測試：紀錄解析、不重複計算、伺服器、自動停止
     ├── test_storage.py          #  9 個測試：CRUD、篩選、統計累加
     ├── test_aggregator.py       #  5 個測試：各工具總量、依日期分組
     ├── test_registry.py         #  4 個測試：查詢、未知工具、自訂 adapter

@@ -114,11 +114,13 @@ class Monitor:
         self.last_scan: str | None = None
         self.last_error: str | None = None
 
-    def scan_once(self) -> int:
+    def scan_once(self, stop: threading.Event | None = None) -> int:
         """Read whatever changed since the last scan. Returns records written."""
         written, error = 0, None
         for tool, (root, pattern) in self.roots.items():
             for path in root.glob(pattern):
+                if stop and stop.is_set():
+                    return written
                 try:
                     written += self._scan_file(tool, path)
                 except Exception as exc:  # one bad file must not stop monitoring
@@ -161,7 +163,7 @@ class Monitor:
     def run(self, interval: float, stop: threading.Event) -> None:
         while not stop.is_set():
             started = time.monotonic()
-            written = self.scan_once()
+            written = self.scan_once(stop)
             if written:
                 print(f"{self.last_scan} recorded {written} entries "
                       f"in {time.monotonic() - started:.1f}s", flush=True)
