@@ -1,5 +1,7 @@
 # Token Usage Tracker
 
+**English** | [繁體中文](README.zh-TW.md)
+
 A unified CLI tool for tracking token usage across multiple LLM tools: **Claude Code**, **OpenAI Codex**, and **Gemini CLI**.
 
 ## Project Structure
