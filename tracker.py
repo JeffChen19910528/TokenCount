@@ -5,6 +5,7 @@ import json
 import sys
 
 from token_tracker import registry, storage, reporter
+from token_tracker.exporters import EXPORTERS
 
 
 def cmd_add(args: argparse.Namespace) -> None:
@@ -24,7 +25,7 @@ def cmd_report(args: argparse.Namespace) -> None:
 
 
 def cmd_export(args: argparse.Namespace) -> None:
-    reporter.export_data(args.format, getattr(args, "tool", None))
+    reporter.export_data(args.format, args.tool)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # export
     p = sub.add_parser("export", help="Export all data to CSV or JSON")
-    p.add_argument("--format", required=True, choices=["csv", "json"])
+    p.add_argument("--format", required=True, choices=list(EXPORTERS))
     p.add_argument("--tool", choices=tools, help="Filter by tool (optional)")
     p.set_defaults(func=cmd_export)
 

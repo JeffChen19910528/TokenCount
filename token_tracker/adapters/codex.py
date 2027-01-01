@@ -1,13 +1,7 @@
-from .base import BaseAdapter
-from ..models import TaskRecord
+from .usage import UsageAdapter
 
 
-class CodexAdapter(BaseAdapter):
+class CodexAdapter(UsageAdapter):
     tool_name = "codex"
-
-    def parse(self, data: dict) -> TaskRecord:
-        usage = data.get("usage", data)
-        prompt = self._first(usage, "prompt_tokens")
-        completion = self._first(usage, "completion_tokens")
-        total = usage.get("total_tokens")
-        return self._record(prompt, completion, total)
+    prompt_keys = ("prompt_tokens",)
+    completion_keys = ("completion_tokens",)

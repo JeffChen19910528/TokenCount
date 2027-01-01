@@ -98,3 +98,12 @@ class TestReporter(unittest.TestCase):
         storage.DB_PATH = self._orig_path
         tmp2.close()
         os.unlink(tmp2.name)
+
+    @patch("token_tracker.exporters.JSON_BATCH", 2)
+    def test_export_json_matches_json_dumps(self):
+        for tool in (None, "claude", "nonexistent"):
+            buf = io.StringIO()
+            with patch("sys.stdout", buf):
+                reporter.export_data("json", tool)
+            expected = json.dumps(storage.get_tasks(tool), indent=2) + "\n"
+            self.assertEqual(buf.getvalue(), expected)

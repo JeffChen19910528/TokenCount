@@ -1,22 +1,38 @@
-from .storage import get_tool_stats, get_tasks, get_daily_stats
+"""Query layer between reporting and persistence.
+
+Every function accepts any ``TaskReader``; the default is the ``storage`` module.
+"""
+from collections.abc import Iterator
+from typing import Protocol
+
+from . import storage
 
 
-def summarize() -> dict:
+class TaskReader(Protocol):
+    def iter_tasks(self, tool: str | None = None) -> Iterator[dict]: ...
+    def get_tool_totals(self, tool: str) -> dict: ...
+    def get_tool_stats(self) -> list[dict]: ...
+    def get_daily_stats(self) -> list[dict]: ...
+
+
+def summarize(repo: TaskReader = storage) -> dict:
     return {
-        "tool_stats": get_tool_stats(),
-        "daily_stats": get_daily_stats(),
+        "tool_stats": repo.get_tool_stats(),
+        "daily_stats": repo.get_daily_stats(),
     }
 
 
-def tool_report(tool: str) -> dict:
-    tasks = get_tasks(tool)
-    return {
-        "tool": tool,
-        "task_count": len(tasks),
-        "total_tokens": sum(t["total_tokens"] for t in tasks),
-        "tasks": tasks,
-    }
+def tool_totals(tool: str, repo: TaskReader = storage) -> dict:
+    return {"tool": tool, **repo.get_tool_totals(tool)}
 
 
-def list_tasks(tool: str | None = None) -> list[dict]:
-    return get_tasks(tool)
+def iter_tasks(tool: str | None = None, repo: TaskReader = storage) -> Iterator[dict]:
+    return repo.iter_tasks(tool)
+
+
+def list_tasks(tool: str | None = None, repo: TaskReader = storage) -> list[dict]:
+    return list(iter_tasks(tool, repo))
+
+
+def tool_report(tool: str, repo: TaskReader = storage) -> dict:
+    return {**tool_totals(tool, repo), "tasks": list_tasks(tool, repo)}

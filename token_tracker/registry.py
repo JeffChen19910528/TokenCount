@@ -1,7 +1,5 @@
+from .adapters import DEFAULT_ADAPTERS
 from .adapters.base import BaseAdapter
-from .adapters.claude import ClaudeAdapter
-from .adapters.codex import CodexAdapter
-from .adapters.gemini import GeminiAdapter
 
 _registry: dict[str, BaseAdapter] = {}
 
@@ -20,6 +18,5 @@ def available_tools() -> list[str]:
     return list(_registry.keys())
 
 
-register(ClaudeAdapter())
-register(CodexAdapter())
-register(GeminiAdapter())
+for _adapter_class in DEFAULT_ADAPTERS:
+    register(_adapter_class())

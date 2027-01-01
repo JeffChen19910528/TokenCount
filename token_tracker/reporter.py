@@ -1,12 +1,11 @@
-import csv
-import json
 import sys
 
-from .aggregator import summarize, tool_report, list_tasks
+from . import aggregator
+from .exporters import EXPORTERS
 
 
-def print_summary() -> None:
-    data = summarize()
+def print_summary(source=aggregator) -> None:
+    data = source.summarize()
 
     print("\n=== Token Usage Summary ===\n")
     if not data["tool_stats"]:
@@ -30,20 +29,20 @@ def print_summary() -> None:
         print()
 
 
-def print_tool_report(tool: str) -> None:
-    data = tool_report(tool)
-    print(f"\n=== Report: {data['tool'].capitalize()} ===\n")
-    print(f"Total Tasks:  {data['task_count']:,}")
-    print(f"Total Tokens: {data['total_tokens']:,}\n")
+def print_tool_report(tool: str, source=aggregator) -> None:
+    totals = source.tool_totals(tool)
+    print(f"\n=== Report: {tool.capitalize()} ===\n")
+    print(f"Total Tasks:  {totals['task_count']:,}")
+    print(f"Total Tokens: {totals['total_tokens']:,}\n")
 
-    if not data["tasks"]:
+    if not totals["task_count"]:
         print("  No tasks recorded.\n")
         return
 
     header = f"{'Task ID':<38}  {'Prompt':>10}  {'Completion':>12}  {'Total':>10}  Timestamp"
     print(header)
     print("-" * len(header))
-    for t in data["tasks"]:
+    for t in source.iter_tasks(tool):
         print(
             f"{t['task_id']:<38}  {t['prompt_tokens']:>10,}  "
             f"{t['completion_tokens']:>12,}  {t['total_tokens']:>10,}  {t['timestamp']}"
@@ -51,16 +50,10 @@ def print_tool_report(tool: str) -> None:
     print()
 
 
-def export_data(fmt: str, tool: str | None = None) -> None:
-    tasks = list_tasks(tool)
-    fields = ["task_id", "tool", "prompt_tokens", "completion_tokens", "total_tokens", "timestamp"]
-
-    if fmt == "csv":
-        writer = csv.DictWriter(sys.stdout, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(tasks)
-    elif fmt == "json":
-        print(json.dumps(tasks, indent=2))
-    else:
-        print(f"Unknown format '{fmt}'. Use 'csv' or 'json'.", file=sys.stderr)
+def export_data(fmt: str, tool: str | None = None, source=aggregator) -> None:
+    writer = EXPORTERS.get(fmt)
+    if writer is None:
+        supported = " or ".join(f"'{name}'" for name in EXPORTERS)
+        print(f"Unknown format '{fmt}'. Use {supported}.", file=sys.stderr)
         sys.exit(1)
+    writer(source.iter_tasks(tool), sys.stdout)

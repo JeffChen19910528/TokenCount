@@ -12,12 +12,15 @@ TokenCount/
 │   ├── __init__.py
 │   ├── models.py                # TaskRecord dataclass
 │   ├── registry.py              # Adapter registry (register / get_adapter)
-│   ├── storage.py               # SQLite backend  →  token_usage.db
-│   ├── aggregator.py            # Per-tool and daily aggregation (only layer that touches storage)
-│   ├── reporter.py              # CLI output, CSV / JSON export (goes through aggregator only)
+│   ├── schema.py                # Tables, indexes, triggers and migration
+│   ├── storage.py               # SQLiteTaskRepository  →  token_usage.db
+│   ├── aggregator.py            # Query layer over any TaskReader (defaults to storage)
+│   ├── exporters.py             # Streaming CSV / JSON writers
+│   ├── reporter.py              # CLI output (goes through aggregator only)
 │   └── adapters/
 │       ├── __init__.py
 │       ├── base.py              # BaseAdapter ABC + estimate_tokens() / _first() / _record() helpers
+│       ├── usage.py             # UsageAdapter: declare key names only
 │       ├── claude.py            # Anthropic  (input_tokens / output_tokens)
 │       ├── codex.py             # OpenAI     (prompt_tokens / completion_tokens)
 │       └── gemini.py            # Google     (usageMetadata, fallback estimation)
@@ -27,12 +30,12 @@ TokenCount/
 │   ├── codex_response.json
 │   ├── gemini_response.json
 │   └── gemini_no_usage.json     # Gemini without usageMetadata (triggers estimation)
-└── tests/                       # 40 unit tests — pytest
-    ├── test_adapters.py         # 15 tests: parse logic, fallback, unique IDs
-    ├── test_storage.py          #  9 tests: CRUD, filtering, stats accumulation
-    ├── test_aggregator.py       #  5 tests: tool totals, daily grouping
-    ├── test_registry.py         #  4 tests: lookup, unknown tool, custom adapter
-    └── test_reporter.py         #  8 tests: output format, CSV/JSON, empty DB
+└── tests/                       # unit tests — pytest
+    ├── test_adapters.py         # parse logic, fallback, unique IDs
+    ├── test_storage.py          # CRUD, filtering, rollup, paging, migration
+    ├── test_aggregator.py       # tool totals, daily grouping
+    ├── test_registry.py         # lookup, unknown tool, custom adapter
+    └── test_reporter.py         # output format, CSV/JSON, empty DB
 ```
 
 ## Requirements
@@ -101,7 +104,11 @@ Data is persisted in `token_usage.db` (SQLite) with two tables:
 | Table | Contents |
 |-------|---------|
 | `tasks` | One row per recorded task (task_id, tool, prompt/completion/total tokens, timestamp) |
-| `tool_stats` | Running totals per tool (total_tokens, task_count) — updated on every insert |
+| `daily_stats` | Totals per day and tool, kept in sync with `tasks` by triggers |
+
+Databases from earlier versions are migrated automatically on first run: `daily_stats` is rebuilt from `tasks`. The old `tool_stats` table is left in place but no longer read or updated.
+
+Cost, with *n* tasks, *d* days and *t* tools: `summary` is O(d·t) (plus a small sort) instead of O(n); report totals are O(d·t); `report` and `export` read rows in pages of 1,000 through an index, so memory no longer grows with the number of rows (SQLite's page cache is capped at 64 MB).
 
 ## Layering
 
@@ -115,13 +122,8 @@ reporter.py  →  aggregator.py  →  storage.py
 
 ## Adding a New Tool
 
-1. Create `token_tracker/adapters/mytool.py` extending `BaseAdapter`
-2. Set `tool_name = "mytool"` and implement `parse(data: dict) -> TaskRecord`
-   - Use `self._first(usage, "key_a", "key_b")` to read a field under multiple possible key names
-   - Use `self._record(prompt, completion, total)` to build the `TaskRecord` (computes `total` from `prompt + completion` when `total` is `None`)
-3. Register it in `token_tracker/registry.py`:
-   ```python
-   from .adapters.mytool import MyToolAdapter
-   register(MyToolAdapter())
-   ```
-4. Add tests in `tests/test_adapters.py`
+1. Create `token_tracker/adapters/mytool.py`:
+   - If the API returns a `usage` object, extend `UsageAdapter` and set `tool_name`, `prompt_keys`, `completion_keys`
+   - Otherwise extend `BaseAdapter`, set `tool_name` and implement `parse(data: dict) -> TaskRecord` (`self._first()` and `self._record()` help)
+2. Add the class to `DEFAULT_ADAPTERS` in `token_tracker/adapters/__init__.py`
+3. Add tests in `tests/test_adapters.py`
